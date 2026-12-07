@@ -369,10 +369,12 @@ export function applyChunkToParts(
       if (existing) {
         return true;
       }
+      // A tool part is built as the AI SDK stores it: the name is in its
+      // type, with no `toolName` field. A tab drawing the turn from these
+      // chunks then holds the same part as the stored message.
       parts.push({
         type: `tool-${chunk.toolName}`,
         toolCallId: chunk.toolCallId,
-        toolName: chunk.toolName,
         state: "input-streaming",
         input: undefined,
         ...(chunk.providerExecuted != null
@@ -451,7 +453,6 @@ export function applyChunkToParts(
       parts.push({
         type: `tool-${chunk.toolName}`,
         toolCallId: chunk.toolCallId,
-        toolName: chunk.toolName,
         state: "input-available",
         input: normalizeToolInput(chunk.input).input,
         ...(chunk.providerExecuted != null
@@ -499,7 +500,6 @@ export function applyChunkToParts(
         parts.push({
           type: `tool-${chunk.toolName}`,
           toolCallId: chunk.toolCallId,
-          toolName: chunk.toolName,
           state: "output-error",
           input: normalizeToolInput(chunk.input).input,
           errorText: chunk.errorText,

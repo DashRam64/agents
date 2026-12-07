@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { observedDivergesFrom, transition } from "../broadcast-state";
 import type { BroadcastStreamState } from "../broadcast-state";
-import type { UIMessage } from "ai";
+import { readUIMessageStream } from "ai";
+import type { UIMessage, UIMessageChunk } from "ai";
 
 const idle: BroadcastStreamState = { status: "idle" };
 
@@ -843,5 +844,72 @@ describe("broadcast stream state machine", () => {
     const messages = done.messagesUpdate!([] as UIMessage[]);
     expect(messages).toHaveLength(1);
     expect(messages[0].role).toBe("assistant");
+  });
+
+  it("builds a server tool call as the AI SDK stores it", async () => {
+    // Another tab draws the turn from the broadcast chunks; the stored
+    // message is the AI SDK's reading of the same chunks. A static tool
+    // part has no `toolName` there: the name is in its type.
+    const chunks = [
+      { type: "start", messageId: "m1" },
+      { type: "start-step" },
+      { type: "tool-input-start", toolCallId: "call-1", toolName: "weather" },
+      {
+        type: "tool-input-delta",
+        toolCallId: "call-1",
+        inputTextDelta: '{"city":"Lisbon"}'
+      },
+      {
+        type: "tool-input-available",
+        toolCallId: "call-1",
+        toolName: "weather",
+        input: { city: "Lisbon" }
+      },
+      {
+        type: "tool-output-available",
+        toolCallId: "call-1",
+        output: { forecast: "sunny" }
+      },
+      { type: "finish-step" },
+      { type: "finish" }
+    ] as UIMessageChunk[];
+
+    let state: BroadcastStreamState = idle;
+    let messages: UIMessage[] = [];
+    for (const chunk of chunks) {
+      const result = transition(state, {
+        type: "response",
+        streamId: "s1",
+        messageId: "m1",
+        chunkData: chunk
+      });
+      state = result.state;
+      if (result.messagesUpdate) messages = result.messagesUpdate(messages);
+    }
+    const done = transition(state, {
+      type: "response",
+      streamId: "s1",
+      messageId: "m1",
+      done: true
+    });
+    if (done.messagesUpdate) messages = done.messagesUpdate(messages);
+
+    let stored: UIMessage | undefined;
+    for await (const snapshot of readUIMessageStream({
+      stream: new ReadableStream<UIMessageChunk>({
+        start(controller) {
+          for (const chunk of chunks) controller.enqueue(chunk);
+          controller.close();
+        }
+      })
+    })) {
+      stored = snapshot;
+    }
+
+    const toolPart = (message: UIMessage | undefined) =>
+      message?.parts.find((part) => part.type === "tool-weather");
+    expect(toolPart(stored)).toBeDefined();
+    expect(toolPart(messages[0])).not.toHaveProperty("toolName");
+    expect(toolPart(messages[0])).toEqual(toolPart(stored));
   });
 });
